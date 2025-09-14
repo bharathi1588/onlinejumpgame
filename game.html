@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Jumping Ball Runner</title>
+  <style>
+    :root{
+      --bg1:#99d9ff; --bg2:#6ad1ff; --accent:#ff6b6b; --grass:#3db46d;
+      --panel: rgba(255,255,255,0.85); --shadow: rgba(0,0,0,0.15);
+      font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+    }
+    html,body{height:100%;margin:0;background:linear-gradient(var(--bg1),var(--bg2));}
+    #app{display:flex;flex-direction:column;align-items:center;gap:12px;padding:12px;}
+    .title{font-size:24px;font-weight:700;color:#fff;text-shadow:0 3px 0 rgba(0,0,0,0.15);}
+    .game-wrap{position:relative;width:900px;max-width:96vw;height:420px;border-radius:14px;overflow:hidden;box-shadow:0 10px 30px var(--shadow);background:linear-gradient(180deg, rgba(255,255,255,0.04), rgba(0,0,0,0.04));}
+    canvas{display:block;width:100%;height:100%;background:transparent}
+    .hud{position:absolute;left:12px;top:12px;background:var(--panel);padding:8px 12px;border-radius:10px;box-shadow:0 4px 8px rgba(0,0,0,0.08);}
+    .hud .row{display:flex;gap:10px;align-items:center}
+    .score{font-weight:800;color:#222;font-size:18px}
+    .small{font-size:12px;color:#444}
+    .controls{position:absolute;right:12px;top:12px;display:flex;gap:8px;align-items:center}
+    button{background:linear-gradient(180deg,#fff,#f0f0f0);border:0;padding:8px 12px;border-radius:10px;cursor:pointer;font-weight:700;box-shadow:0 3px 0 rgba(0,0,0,0.08)}
+    button.big{padding:10px 16px;font-size:16px}
+    .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+    .panel{pointer-events:auto;background:var(--panel);padding:18px;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,0.12);text-align:center}
+    .hidden{display:none}
+    .footer{font-size:13px;color:#fff;opacity:0.95}
+    @media (max-width:520px){.game-wrap{height:360px}}
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="title">Jumping Ball Runner 🟣</div>
+    <div class="game-wrap" id="gameWrap">
+      <canvas id="gameCanvas" width="900" height="420"></canvas>
+      <div class="hud">
+        <div class="row"><div class="score" id="score">Score: 0</div></div>
+        <div class="row small"><div>High: <span id="highScore">0</span></div></div>
+      </div>
+      <div class="controls">
+        <button id="muteBtn">🔊</button>
+        <button id="retryBtn" class="big">Retry</button>
+      </div>
+      <div class="overlay" id="startOverlay">
+        <div class="panel">
+          <h2 style="margin:0 0 8px 0">Jumping Ball Runner</h2>
+          <p style="margin:0 0 12px 0">Tap / Space to jump — dodge obstacles. Speed increases over time. Cute, cartoony fun for everyone!</p>
+          <div style="display:flex;gap:8px;justify-content:center">
+            <button id="startBtn" class="big">Start</button>
+            <button id="howBtn">How to play</button>
+          </div>
+        </div>
+      </div>
+      <div class="overlay hidden" id="gameoverOverlay">
+        <div class="panel" id="gameoverPanel">
+          <h2 id="goTitle">You hit it! 😅</h2>
+          <p id="goText">Score: <strong id="finalScore">0</strong></p>
+          <div style="display:flex;gap:8px;justify-content:center;margin-top:8px">
+            <button id="retryBtn2" class="big">Retry</button>
+            <button id="shareBtn">Share</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="footer">Cute parallax background • Cartoon character • Sounds made with Web Audio 🎶</div>
+  </div>
+
+<script>
+/* Jumping Ball Runner - single-file game
+ - Colorful parallax made on canvas
+ - Cartoonish character
+ - Increasing speed, high score in localStorage
+ - Funny WebAudio sounds
+ - Controls: Space / Click / Tap
+*/
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let W = canvas.width, H = canvas.height;
+const scoreEl = document.getElementById('score');
+const highScoreEl = document.getElementById('highScore');
+const finalScoreEl = document.getElementById('finalScore');
+const startOverlay = document.getElementById('startOverlay');
+const gameoverOverlay = document.getElementById('gameoverOverlay');
+const startBtn = document.getElementById('startBtn');
+const howBtn = document.getElementById('howBtn');
+const retryBtn = document.getElementById('retryBtn');
+const retryBtn2 = document.getElementById('retryBtn2');
+const muteBtn = document.getElementById('muteBtn');
+const shareBtn = document.getElementById('shareBtn');
+
+let running=false, gameOver=false;
+let score=0, highScore = parseInt(localStorage.getItem('jj_highscore')||'0',10);
+highScoreEl.textContent = highScore;
+
+// responsive
+function resize(){
+  const rect = canvas.getBoundingClientRect();
+  W = canvas.width = Math.floor(rect.width * devicePixelRatio / (rect.width/canvas.width) );
+  H = canvas.height = Math.floor(rect.height * devicePixelRatio / (rect.height/canvas.height) );
+  // simpler: keep internal canvas resolution fixed for stable visuals
+}
+window.addEventListener('resize', ()=>{ /*Nothing - canvas CSS scales*/ });
+
+// Audio setup (procedural sounds)
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+let audioCtx = null;
+let muted = false;
+function ensureAudio(){
+  if(!audioCtx) audioCtx = new AudioCtx();
+}
+function playTone(frequency, time=0.08, type='sine', gain=0.12){
+  if(muted) return;
+  ensureAudio();
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = type; o.frequency.value = frequency;
+  g.gain.value = gain;
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start();
+  const now = audioCtx.currentTime;
+  g.gain.setValueAtTime(gain, now);
+  g.gain.exponentialRampToValueAtTime(0.0001, now + time);
+  o.stop(now + time + 0.02);
+}
+function playJumpSound(){ playTone(880,0.10,'sawtooth',0.15); }
+function playLandSound(){ playTone(440,0.06,'sine',0.08); }
+function playHitSound(){ playTone(140,0.18,'sawtooth',0.18); playTone(220,0.12,'square',0.10); }
+function playPointSound(){ playTone(1200,0.06,'triangle',0.09); playTone(1500,0.05,'sine',0.06); }
+
+muteBtn.addEventListener('click', ()=>{ muted = !muted; muteBtn.textContent = muted? '🔇':'🔊'; if(!muted) ensureAudio(); });
+
+// Game variables
+let gravity = 0.9;
+const groundY = 340; // base ground position
+let player;
+let obstacles = [];
+let spawnTimer = 0;
+let spawnInterval = 1200; // ms
+let lastTime = 0;
+let gameSpeed = 5;
+let distance = 0;
+let bgLayers = [];
+
+function resetGame(){
+  score = 0; distance = 0; gameSpeed = 5; spawnInterval = 1200; obstacles = [];
+  player = {x:120,y:groundY-40,vy:0,w:48,h:48,ground:groundY-40, onGround:true, jumping:false};
+  running = true; gameOver=false; startOverlay.classList.add('hidden'); gameoverOverlay.classList.add('hidden');
+}
+
+// Parallax background layers data
+bgLayers = [
+  {speed:0.2,items:[]}, // sky dots
+  {speed:0.5,items:[]}, // distant hills
+  {speed:1.0,items:[]}, // clouds
+  {speed:1.8,items:[]}, // trees
+  {speed:3.0,items:[]}, // foreground grasses
+];
+function initBg(){
+  // populate with random shapes
+  const Wcss = document.getElementById('gameWrap').clientWidth;
+  bgLayers.forEach((layer,i)=>{
+    layer.items = [];
+    const count = 8 + i*4;
+    for(let j=0;j<count;j++){
+      layer.items.push({x: Math.random()*2000, y: 60 + i*40 + Math.random()*140, s: 20 + Math.random()*80});
+    }
+  });
+}
+initBg();
+
+function spawnObstacle(){
+  const size = 20 + Math.random()*40;
+  const o = {x: W + 60, y: groundY - size, w: size+10, h: size, type: Math.random()>0.6? 'tall':'short', passed:false};
+  obstacles.push(o);
+}
+
+function update(dt){
+  if(!running) return;
+  // speedup over time
+  gameSpeed += 0.0005 * dt; // gentle increase
+  distance += gameSpeed * dt * 0.02;
+  score = Math.floor(distance);
+  scoreEl.textContent = 'Score: ' + score;
+
+  // spawn obstacles
+  spawnTimer += dt;
+  const curInterval = Math.max(520, spawnInterval - score*2);
+  if(spawnTimer > curInterval){ spawnTimer = 0; spawnObstacle(); }
+
+  // update obstacles
+  for(let i=obstacles.length-1;i>=0;i--){
+    const o = obstacles[i];
+    o.x -= gameSpeed * dt * 0.06;
+    if(!o.passed && o.x + o.w < player.x){ o.passed = true; playPointSound(); }
+    if(o.x + o.w < -100) obstacles.splice(i,1);
+  }
+
+  // player physics
+  player.vy += gravity * dt * 0.02;
+  player.y += player.vy * dt * 0.02;
+  if(player.y >= player.ground){
+    if(!player.onGround){ playLandSound(); }
+    player.y = player.ground; player.vy = 0; player.onGround = true; player.jumping=false;
+  }
+
+  // collision
+  for(const o of obstacles){
+    if(rectIntersect(player.x, player.y, player.w, player.h, o.x, o.y, o.w, o.h)){
+      triggerGameOver(); break;
+    }
+  }
+}
+
+function rectIntersect(x1,y1,w1,h1,x2,y2,w2,h2){
+  return !(x2 > x1 + w1 || x2 + w2 < x1 || y2 > y1 + h1 || y2 + h2 < y1);
+}
+
+function triggerGameOver(){
+  if(gameOver) return;
+  playHitSound(); gameOver=true; running=false;
+  finalScoreEl.textContent = score;
+  if(score > highScore){ highScore = score; localStorage.setItem('jj_highscore', highScore); highScoreEl.textContent = highScore; }
+  const title = document.getElementById('goTitle');
+  if(score===0) title.textContent = "Ouch! First one's free 😅"; else if(score<10) title.textContent = "Close call! 😬"; else title.textContent = "Nice run! 🎉";
+  gameoverOverlay.classList.remove('hidden');
+}
+
+function render(){
+  // clear
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // scale to CSS size
+  const scaleX = canvas.width / document.getElementById('gameWrap').clientWidth;
+  const scaleY = canvas.height / document.getElementById('gameWrap').clientHeight;
+  ctx.save(); ctx.scale(scaleX, scaleY);
+
+  const ww = document.getElementById('gameWrap').clientWidth;
+  const hh = document.getElementById('gameWrap').clientHeight;
+
+  // sky gradient
+  const g = ctx.createLinearGradient(0,0,0,hh);
+  g.addColorStop(0,'#99d9ff'); g.addColorStop(1,'#6ad1ff');
+  ctx.fillStyle = g; ctx.fillRect(0,0,ww,hh);
+
+  // draw sun
+  ctx.beginPath(); ctx.fillStyle='#FFD66B'; ctx.arc(ww-100,80,40,0,Math.PI*2); ctx.fill();
+
+  // parallax layers
+  bgLayers.forEach((layer,idx)=>{
+    const speed = gameSpeed * layer.speed * 0.04;
+    layer.items.forEach(it=>{
+      it.x -= speed;
+      if(it.x < -200) it.x = ww + Math.random()*400;
+      if(idx===0){ // sky sparkles
+        ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.beginPath(); ctx.arc(it.x%ww, it.y, 2 + (it.s%3), 0,Math.PI*2); ctx.fill();
+      } else if(idx===1){ // hills
+        ctx.fillStyle = '#7ec8a6'; ctx.beginPath(); ctx.ellipse(it.x%ww, hh-110, it.s*1.5, 60, 0, 0, Math.PI*2); ctx.fill();
+      } else if(idx===2){ // clouds
+        ctx.fillStyle='rgba(255,255,255,0.95)'; drawCloud(ctx, it.x%ww, it.y-40, it.s*1.1);
+      } else if(idx===3){ // trees
+        drawTree(ctx, it.x%ww, hh-140, it.s*0.9);
+      } else { // grass
+        drawGrassTuft(ctx, it.x%ww, hh-36, it.s*0.3);
+      }
+    });
+  });
+
+  // ground
+  ctx.fillStyle = '#2fb05d'; ctx.fillRect(0, hh-40, ww, 40);
+  // dotted path
+  for(let i=0;i<ww;i+=40){ ctx.fillStyle='rgba(255,255,255,0.06)'; ctx.fillRect((i + (Date.now()%800)/4)%ww -8, hh-22, 18,6); }
+
+  // obstacles
+  obstacles.forEach(o=>{
+    drawObstacle(ctx, o.x, o.y, o.w, o.h);
+  });
+
+  // player (cartoonish ball-runner)
+  drawPlayer(ctx, player.x, player.y, player.w, player.h, Date.now());
+
+  // decorative HUD on canvas (optional)
+  ctx.restore();
+}
+
+function drawCloud(c,x,y,s){
+  c.beginPath(); c.ellipse(x,y,s*0.6, s*0.45, 0,0,Math.PI*2); c.ellipse(x+s*0.6,y+6,s*0.5,s*0.35,0,0,Math.PI*2); c.fill();
+}
+function drawTree(c,x,y,s){
+  c.fillStyle='#4b9e60'; c.beginPath(); c.ellipse(x,y - s*0.4, s*0.9, s*1.1, 0,0,Math.PI*2); c.fill();
+  c.fillStyle='#6a3b2a'; c.fillRect(x-6, y-10, 12, 28);
+}
+function drawGrassTuft(c,x,y,s){
+  c.fillStyle='#2fae57'; for(let i=0;i<3;i++){ c.beginPath(); c.ellipse(x + i*6 -8, y, s*1.6, s*0.8, Math.PI/6 * (i-1),0,Math.PI*2); c.fill(); }
+}
+function drawObstacle(c,x,y,w,h){
+  // cartoon box with eyes
+  c.save(); c.translate(x,y);
+  c.fillStyle='#8b5e3c'; roundRect(c,0,0,w,h,8); c.fill();
+  // face
+  c.fillStyle='#ffe9c7'; c.fillRect(6, h*0.1, w-12, h*0.4);
+  c.fillStyle='#111'; c.beginPath(); c.arc(10, h*0.35, 3,0,Math.PI*2); c.arc(w-10, h*0.35,3,0,Math.PI*2); c.fill();
+  c.restore();
+}
+function roundRect(c,x,y,w,h,r){ c.beginPath(); c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r); c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath(); }
+
+function drawPlayer(c,x,y,w,h, t){
+  c.save();
+  // cartoon ball with little legs and eyes
+  // body
+  c.translate(x, y);
+  const bob = Math.sin(t/120) * 4;
+  c.beginPath(); c.fillStyle='#7f70ff'; c.ellipse(0 + w/2, 0 + h/2 + bob, w*0.44, h*0.46, 0,0,Math.PI*2); c.fill();
+  // inner face
+  c.beginPath(); c.fillStyle='#fff'; c.ellipse(0 + w/2 -6, 0 + h/2 -6 + bob, w*0.18, h*0.18, 0,0,Math.PI*2); c.fill();
+  // eyes
+  c.fillStyle='#111'; c.beginPath(); c.arc(0 + w/2 -6, 0 + h/2 -6 + bob, 3,0,Math.PI*2); c.fill(); c.beginPath(); c.arc(0 + w/2 +8, 0 + h/2 -4 + bob, 3,0,Math.PI*2); c.fill();
+  // smile
+  c.beginPath(); c.strokeStyle='#2b2b2b'; c.lineWidth=2; c.arc(0+w/2, 0+h/2 +4 + bob, 8, 0.1*Math.PI, 0.9*Math.PI); c.stroke();
+  // legs
+  c.fillStyle='#7f70ff'; c.fillRect(8, h -6 + bob, 6, 10); c.fillRect(w-18, h -6 + bob, 6, 10);
+  c.restore();
+}
+
+// controls
+function jump(){
+  if(gameOver) return;
+  if(!running) { resetGame(); return; }
+  if(player.onGround){ player.vy = -18 - Math.min(6, gameSpeed*0.6); player.onGround=false; player.jumping=true; playJumpSound(); }
+}
+
+
+window.addEventListener('keydown', (e)=>{ if(e.code === 'Space' || e.key===' ') { e.preventDefault(); jump(); } });
+canvas.addEventListener('mousedown', ()=>{ jump(); });
+canvas.addEventListener('touchstart', (e)=>{ e.preventDefault(); jump(); });
+startBtn.addEventListener('click', ()=>{ resetGame(); ensureAudio(); });
+howBtn.addEventListener('click', ()=>{ alert('Jump with Space, Click or Tap. Avoid obstacles. Game speeds up over time. Have fun!'); });
+retryBtn.addEventListener('click', ()=>{ resetGame(); });
+retryBtn2.addEventListener('click', ()=>{ resetGame(); });
+shareBtn.addEventListener('click', ()=>{ const text = `I scored ${score} in Jumping Ball Runner! Try it out!`; navigator.clipboard?.writeText(text).then(()=> alert('Score copied to clipboard — share it!')); });
+
+// main loop
+function loop(ts){
+  if(!lastTime) lastTime = ts;
+  const dt = Math.min(40, ts - lastTime);
+  lastTime = ts;
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// small helpers to start with overlay
+startOverlay.classList.remove('hidden');
+
+// small touch-friendly tip
+canvas.addEventListener('touchend', (e)=>{ /* no-op to prevent double-tap zoom */ });
+
+</script>
+</body>
+</html>
